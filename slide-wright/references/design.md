@@ -8,7 +8,7 @@ There is no theme library. Invent the theme for the deck in front of you, from i
 
 **Palette.** One dominant surface, one accent, and the neutrals for text and lines, named as the `:root` variables in `deck-template.md`. Take them from the subject's world: the company's brand, the product's UI, the materials and documents of the industry. The accent points at the one thing that matters on a slide; it is not decoration. Light, dark, or a colored surface is a decision about the subject and the room. Body text meets WCAG AA.
 
-**Type.** One family or one tight pair from Google Fonts or Fontshare, plus an optional mono for numbers and small labels. Choose families that belong to this subject, and vary them from deck to deck. Set a strict scale with real contrast, the title at least 2.5 times the body:
+**Type.** One family or one tight pair from Google Fonts or Fontshare, plus an optional mono for numbers and small labels. Choose families that belong to this subject, and vary them from deck to deck. When the user follows a brand that fixes the typeface or the palette (a company brand guide, a design-system skill), use it as given, system or self-hosted fonts included: the brand wins over the advice here. Set a strict scale with real contrast, the title at least 2.5 times the body:
 
 | Role | Start | Floor |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ These are what gets picked when nothing is being chosen. Use one only when the s
 
 ## Several directions
 
-When the user asked for more than one preview, each is a different answer to the same brief, told apart at thumbnail size. Across the set, differ in all four: surface (light, dark, colored), type genre (serif, grotesque, mono-led, slab), composition (where the title and exhibit sit, and the exhibit rendering), and signature. Two recolors of one layout are one direction. Give each a one-line reason tied to the subject.
+When the user asked for more than one preview, each is a different answer to the same brief, told apart at thumbnail size. Across the set, differ in all four: surface (light, dark, colored), type genre (serif, grotesque, mono-led, slab), composition (where the title and exhibit sit, and the exhibit rendering), and signature. Two recolors of one layout are one direction. When a brand fixes the type or the palette, those cannot vary: differ in surface, composition and signature instead, and tell the user why the directions share a typeface. Give each a one-line reason tied to the subject.
 
 ## Similarity guard
 
