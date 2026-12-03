@@ -5,17 +5,20 @@
 // extracted text hidden) + native, editable text boxes + embedded local videos + speaker notes.
 //
 //   node export-pptx.mjs deck.html [-o deck.pptx] [--scale 2] [--timeout ms] [--debug-dir dir]
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { ensureDeps } from './lib/deps.mjs';
 import { extractSlide } from './lib/extract.mjs';
 import { PORTABLE_FONTS, FONT_SUBSTITUTES, isPortableFont } from './lib/fonts.mjs';
-import { finalizePackage } from './lib/package.mjs';
+import { finalizePackage, indentTag } from './lib/package.mjs';
+import { isMain } from './lib/main.mjs';
 
 const SLIDE_IN = 13.333; // slide width in inches; height follows the deck's aspect ratio
 const USAGE = 'usage: export-pptx.mjs deck.html [-o out.pptx] [--scale 1|2] [--timeout ms] [--debug-dir dir]';
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov']);
+const VIDEO_MIME = { 'video/mp4': '.mp4', 'video/x-m4v': '.m4v', 'video/quicktime': '.mov' };
 const HIDE_CSS = `
 /* hit-testing (covered-text check) must see every element, including pointer-events:none ones */
 .reveal *{pointer-events:auto!important}
@@ -69,6 +72,18 @@ export async function exportDeck({ input, output, scale = 1, timeout = 30000, de
   output = resolve(output || input.replace(/\.html?$/i, '') + '.pptx');
 
   const browser = await launch(chromium);
+  // Videos stored in the deck as data: URLs are written here so they can be embedded.
+  let mediaDir = '';
+  let videoCount = 0;
+  const dataVideo = (src) => {
+    const m = /^data:([^;,]+)(?:;[^;,]*)*;base64,/i.exec(src);
+    const ext = m && VIDEO_MIME[m[1].toLowerCase()];
+    if (!ext) return '';
+    if (!mediaDir) mediaDir = mkdtempSync(join(tmpdir(), 'sw-media-'));
+    const file = join(mediaDir, `video-${videoCount++}${ext}`);
+    writeFileSync(file, Buffer.from(src.slice(m[0].length), 'base64'));
+    return file;
+  };
   try {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: scale });
     const page = await ctx.newPage();
@@ -105,6 +120,7 @@ export async function exportDeck({ input, output, scale = 1, timeout = 30000, de
     const ptPerPx = (SLIDE_IN * 72) / cfg.w;
 
     const manifest = { width: cfg.w, height: cfg.h, slides: [] };
+    let textCount = 0;
     const fonts = new Set();
     if (debugDir) mkdirSync(debugDir, { recursive: true });
 
@@ -141,20 +157,26 @@ export async function exportDeck({ input, output, scale = 1, timeout = 30000, de
 
       const slide = pptx.addSlide();
       slide.background = { data: 'image/png;base64,' + png.toString('base64') };
-      // Local video files are embedded where they sit; the still frame doubles as the cover.
-      // Anything else (remote source, unsupported container) stays a still in the background.
+      // Local video files and data: URL videos are embedded where they sit; the still frame, with a
+      // play button drawn on it, is the cover. Anything else (remote source, unsupported container)
+      // stays a still in the background.
       const videos = [];
       for (const v of data.videos) {
-        const file = v.src.startsWith('file:') ? fileURLToPath(v.src) : '';
+        const isData = /^data:/i.test(v.src);
+        const file = v.src.startsWith('file:') ? fileURLToPath(v.src) : isData ? dataVideo(v.src) : '';
         const box = { x: Math.max(0, v.x), y: Math.max(0, v.y) };
         box.width = Math.min(cfg.w, v.x + v.w) - box.x;
         box.height = Math.min(cfg.h, v.y + v.h) - box.y;
-        const reason = !file ? 'not a local file' : !existsSync(file) ? 'file not found' : !VIDEO_EXT.has(extname(file).toLowerCase()) ? 'unsupported format' : box.width < 2 || box.height < 2 ? 'off the slide' : '';
+        const reason = !file ? (isData ? 'unsupported format' : 'not a local file') : !existsSync(file) ? 'file not found' : !VIDEO_EXT.has(extname(file).toLowerCase()) ? 'unsupported format' : box.width < 2 || box.height < 2 ? 'off the slide' : '';
         if (!reason) {
+          // Keynote and PowerPoint show no player chrome until the video is clicked: without a
+          // play button the cover reads as a still picture.
+          await page.evaluate(drawPlayButton, box);
           const cover = await page.screenshot({ clip: box });
+          await page.evaluate(() => document.getElementById('sw-play-cover').remove());
           slide.addMedia({ type: 'video', path: file, cover: 'data:image/png;base64,' + cover.toString('base64'), x: box.x * inPerPx, y: box.y * inPerPx, w: box.width * inPerPx, h: box.height * inPerPx });
         }
-        videos.push({ src: v.src, embedded: !reason, reason, x: v.x, y: v.y, w: v.w, h: v.h });
+        videos.push({ src: isData ? v.src.slice(0, v.src.indexOf(',') + 1) + '…' : v.src, embedded: !reason, reason, x: v.x, y: v.y, w: v.w, h: v.h });
       }
       for (const b of data.blocks) {
         const runs = [];
@@ -182,9 +204,12 @@ export async function exportDeck({ input, output, scale = 1, timeout = 30000, de
           runs.push({ text: r.text, options });
         });
         if (!runs.length) continue;
+        // pptxgenjs has no first-line indent: the shape name carries it to finalizePackage
+        const emu = (px) => Math.round(px * inPerPx * 914400);
+        const indent = b.indentPx || b.marginPx ? { objectName: `Text ${++textCount} ${indentTag(emu(b.marginPx), emu(b.indentPx))}` } : {};
         slide.addText(runs, {
           x: b.x * inPerPx, y: b.y * inPerPx, w: b.w * inPerPx, h: b.h * inPerPx,
-          margin: 0, fit: 'none', valign: 'top', wrap: b.wrap, isTextBox: true,
+          margin: 0, fit: 'none', valign: 'top', wrap: b.wrap, isTextBox: true, ...indent,
         });
       }
       if (data.notes) slide.addNotes(data.notes);
@@ -204,10 +229,24 @@ export async function exportDeck({ input, output, scale = 1, timeout = 30000, de
     return manifest;
   } finally {
     await browser.close();
+    if (mediaDir) rmSync(mediaDir, { recursive: true, force: true });
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Runs in the page: a round play button centred on the video box (slide px = page px).
+function drawPlayButton({ x, y, width, height }) {
+  const d = Math.round(Math.max(40, Math.min(160, Math.min(width, height) * 0.2)));
+  const s = d * 0.22; // half the triangle's height; its width is 1.7 s
+  const o = document.createElement('div');
+  o.id = 'sw-play-cover';
+  o.style.cssText = `position:fixed;left:${x + width / 2 - d / 2}px;top:${y + height / 2 - d / 2}px;width:${d}px;height:${d}px;border-radius:50%;background:rgba(0,0,0,.55);box-shadow:0 0 0 ${Math.max(2, Math.round(d * 0.03))}px rgba(255,255,255,.9);z-index:2147483647;`;
+  const t = document.createElement('div');
+  t.style.cssText = `position:absolute;left:${d / 2 - (s * 1.7) / 3}px;top:${d / 2 - s}px;width:0;height:0;border-top:${s}px solid transparent;border-bottom:${s}px solid transparent;border-left:${s * 1.7}px solid #fff;`;
+  o.append(t);
+  document.body.append(o);
+}
+
+if (isMain(process.argv[1], import.meta.url)) {
   const args = process.argv.slice(2);
   const fail = (msg) => { console.error(msg ? `${msg}\n${USAGE}` : USAGE); process.exit(2); };
   const opt = (flag) => { const i = args.indexOf(flag); if (i < 0) return undefined; if (i + 1 >= args.length) fail(`${flag} needs a value`); return args.splice(i, 2)[1]; };

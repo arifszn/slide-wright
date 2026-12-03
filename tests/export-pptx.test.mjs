@@ -5,7 +5,7 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -480,6 +480,119 @@ describe('inline content and video', () => {
   test('renders in LibreOffice with text in place', { skip: !canRender && 'soffice/pdftoppm not available' }, () => {
     renderCheck(m, dbg, 'inline');
   });
+});
+
+// ---- a video stored as a data: URL, and the play button on every embedded video's cover ------
+describe('data URL video', () => {
+  let m, pptx, dbg;
+  before(async () => {
+    dbg = join(tmp, 'dbg-datavideo');
+    const clip = readFileSync(join(here, 'fixtures/clip.mp4')).toString('base64');
+    const html = readFileSync(join(here, 'fixtures/inline.html'), 'utf8').replace('src="clip.mp4"', `src="data:video/mp4;codecs=avc1;base64,${clip}"`);
+    const input = join(tmp, 'datavideo.html');
+    writeFileSync(input, html);
+    m = await exportDeck({ input, output: join(tmp, 'datavideo.pptx'), debugDir: dbg, route: offlineRoute() });
+    pptx = await openPptx(m.output);
+  });
+
+  test('is embedded like a local file', async () => {
+    assert.deepEqual(m.slides[1].videos.map((v) => [v.embedded, v.reason]), [[true, ''], [false, 'not a local file']]);
+    assert.equal(m.slides[1].videos[0].src, 'data:video/mp4;codecs=avc1;base64,…', 'the manifest should not carry the whole video');
+    const media = Object.keys(pptx.zip.files).filter((n) => /^ppt\/media\/.*\.mp4$/.test(n));
+    assert.equal(media.length, 1);
+    const embedded = await pptx.zip.file(media[0]).async('nodebuffer');
+    assert.ok(embedded.equals(readFileSync(join(here, 'fixtures/clip.mp4'))), 'embedded bytes differ from the source clip');
+    assert.deepEqual(await validatePptx(readFileSync(m.output)), []);
+  });
+
+  test('its cover shows a play button; the slide picture does not', async () => {
+    const x = pptx.slides[1].xml;
+    const pic = x.match(/<p:pic>[\s\S]*?<a:blip r:embed="(rId\d+)"/);
+    assert.ok(pic, 'no picture shape for the video');
+    const target = pptx.rels[1].match(new RegExp(`Id="${pic[1]}"[^>]*Target="\\.\\./media/([^"]+)"`));
+    const cover = decode(await pptx.zip.file(`ppt/media/${target[1]}`).async('nodebuffer'));
+    const ref = decode(join(dbg, 'slide-2.ref.png'));
+    const v = m.slides[1].videos[0];
+    const diff = (cx, cy, r) => {
+      let d = 0, n = 0;
+      for (let y = cy - r; y < cy + r; y++) for (let x2 = cx - r; x2 < cx + r; x2++) {
+        const i = (y * cover.width + x2) * 4, j = ((Math.round(v.y) + y) * ref.width + Math.round(v.x) + x2) * 4;
+        d += Math.abs(cover.data[i] - ref.data[j]) + Math.abs(cover.data[i + 1] - ref.data[j + 1]) + Math.abs(cover.data[i + 2] - ref.data[j + 2]);
+        n++;
+      }
+      return d / n;
+    };
+    assert.deepEqual([cover.width, cover.height], [Math.round(v.w), Math.round(v.h)]);
+    assert.ok(diff(cover.width / 2, cover.height / 2, 30) > 60, 'no play button in the middle of the cover');
+    assert.ok(diff(20, 20, 10) < 8, 'the cover corner should match the video frame');
+    // the background picture under the video keeps the plain frame
+    const bg = decode(pptx.slides[1].bgPng);
+    let same = 0;
+    for (const [dx, dy] of [[0, 0], [10, 10], [-10, -10]]) {
+      const i = ((Math.round(v.y + v.h / 2) + dy) * bg.width + Math.round(v.x + v.w / 2) + dx) * 4;
+      if (Math.abs(bg.data[i] - ref.data[i]) + Math.abs(bg.data[i + 1] - ref.data[i + 1]) + Math.abs(bg.data[i + 2] - ref.data[i + 2]) < 10) same++;
+    }
+    assert.equal(same, 3, 'play button leaked into the slide picture');
+  });
+});
+
+// ---- text after a ::before counter (numbered list drawn with CSS) -------------------------------
+describe('text after a ::before counter', () => {
+  let m, dbg;
+  before(async () => {
+    dbg = join(tmp, 'dbg-pseudo');
+    m = await exportDeck({ input: join(here, 'fixtures/pseudo.html'), output: join(tmp, 'pseudo.pptx'), debugDir: dbg, route: offlineRoute() });
+  });
+
+  test('the wrapped text box starts where the text starts, right of the counter', () => {
+    const b = m.slides[0].blocks.find((x) => x.runs.some((r) => r.text && r.text.startsWith('The merchant creates')));
+    assert.ok(b, 'list text was not extracted');
+    assert.equal(b.wrap, true, 'fixture text should wrap onto two lines');
+    // ol at x=120, counter column 40px + 24px gap: the text starts at 184
+    assert.ok(Math.abs(b.x - 184) < 3, `text box starts at x=${b.x.toFixed(1)}, expected about 184`);
+    // the counters stay in the picture
+    const bg = decode(join(dbg, 'slide-1.png'));
+    assert.ok(ink(bg, { x: 120, y: b.y, w: 40, h: 40 }, 60).count > 20, 'counter missing from the picture');
+  });
+
+  test('an inline marker in front of the first line becomes a first-line indent', async () => {
+    const pptx = await openPptx(m.output);
+    const cases = [[1, 'left', 48], [2, 'center', 48], [3, 'left', 96]];
+    for (const [i, align, indent] of cases) {
+      const b = m.slides[i].blocks.find((x) => x.runs.some((r) => r.text && r.text.startsWith('Every merchant')));
+      assert.ok(b, `slide ${i + 1}: text was not extracted`);
+      assert.equal(b.align, align);
+      assert.equal(b.wrap, true, `slide ${i + 1}: fixture text should wrap`);
+      assert.ok(Math.abs(b.indentPx - indent) < 3, `slide ${i + 1}: indent ${b.indentPx}, expected about ${indent}`);
+      if (align === 'left') assert.ok(Math.abs(b.x - 120) < 3, `slide ${i + 1}: box starts at ${b.x}, expected 120`);
+      const x = pptx.slides[i].xml;
+      assert.doesNotMatch(x, /sw-indent/, 'the tag must not reach the file');
+      assert.match(x, new RegExp(`indent="${Math.round(b.indentPx * (13.333 / 1920) * 914400)}"`));
+    }
+    // a hanging or indented list stays as it was where the text lines up (slide 1)
+    assert.ok(m.slides[0].blocks.every((b) => !b.indentPx && !b.marginPx));
+    assert.deepEqual(await validatePptx(readFileSync(m.output)), []);
+  });
+
+  test('renders in LibreOffice with the text clear of the counters', { skip: !canRender && 'soffice/pdftoppm not available' }, () => {
+    renderCheck(m, dbg, 'pseudo');
+  });
+});
+
+describe('command line through a symlinked folder', () => {
+  // a plugin cache reached through a symlink: the scripts must still run, not exit silently
+  let link;
+  before(() => {
+    link = join(tmp, 'linked-scripts');
+    symlinkSync(join(here, '../slide-wright/scripts'), link, 'dir');
+  });
+  for (const script of ['export-pptx.mjs', 'check-deck.mjs']) {
+    test(`${script} prints its usage`, () => {
+      const r = spawnSync(process.execPath, [join(link, script)], { encoding: 'utf8' });
+      assert.equal(r.status, 2, `exit ${r.status}, stderr: ${r.stderr}`);
+      assert.match(r.stderr, /usage/);
+    });
+  }
 });
 
 describe('command line', () => {

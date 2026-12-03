@@ -268,8 +268,8 @@ export function extractSlide({ idx, portable = [], substitutes = {} }) {
     for (const r of onLine.slice().sort((x, y) => x.t + x.b - (y.t + y.b))) {
       const c = (r.t + r.b) / 2, h = r.b - r.t;
       const cur = lineSets[lineSets.length - 1];
-      if (cur && Math.abs(c - cur.sum / cur.n) <= 0.4 * Math.max(cur.h, h)) { cur.sum += c; cur.n++; cur.h = Math.max(cur.h, h); }
-      else lineSets.push({ sum: c, n: 1, h });
+      if (cur && Math.abs(c - cur.sum / cur.n) <= 0.4 * Math.max(cur.h, h)) { cur.sum += c; cur.n++; cur.h = Math.max(cur.h, h); cur.l = Math.min(cur.l, r.l); cur.r = Math.max(cur.r, r.r); }
+      else lineSets.push({ sum: c, n: 1, h, l: r.l, r: r.r });
     }
     const lines = lineSets.length;
     const glyphH = Math.max(...onLine.map((r) => r.b - r.t)); // tallest inline box on the line sets the line height
@@ -287,6 +287,7 @@ export function extractSlide({ idx, portable = [], substitutes = {} }) {
     // Multi-line text uses the container's content box so wrapping stays comparable.
     const slack = Math.max(6, 0.03 * (u.r - u.l));
     let x, w;
+    let indentPx = 0, marginPx = 0; // first-line indent and left margin of the paragraphs, as in <a:pPr>
     if (lines === 1 && brs === 0) {
       // slack goes on the side(s) the text can grow toward, so the anchored edge stays put
       const tw = u.r - u.l;
@@ -296,8 +297,30 @@ export function extractSlide({ idx, portable = [], substitutes = {} }) {
       const er = rel(el.getBoundingClientRect());
       const cl = er.l + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft);
       const cr = er.r - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight);
-      const bl = Math.min(cl, u.l), br = Math.max(cr, u.r);
+      // Left-aligned text that starts right of the content box has something before it on every line
+      // (a ::before counter or marker, which stays in the picture): start the box where the text
+      // starts, or the wrapped text would run over it.
+      const left = align === 'left' || align === 'justify';
+      const bl = left ? u.l : Math.min(cl, u.l), br = Math.max(cr, u.r);
       const s = Math.max(6, 0.03 * (br - bl));
+      // Something in front of the first line only (an inline ::before marker, text-indent) or a
+      // hanging first line: the paragraph gets the same indent, so the marker keeps its room.
+      // A chip that opens the text already carries its padding as a run, so it gets none.
+      const opensWithPad = parts.find((p) => p.pad || (p.text !== undefined && hasText(p.text)))?.pad;
+      if (lines > 1 && !opensWithPad) {
+        if (left) {
+          const first = lineSets[0].l - bl, rest = Math.min(...lineSets.slice(1).map((l) => l.l)) - bl;
+          if (Math.abs(first - rest) > 1) { marginPx = rest; indentPx = first - rest; }
+        } else if (align === 'center') {
+          // centred, the marker and the first line are centred together: from where that line's
+          // text starts, its width and the centre, the marker width follows
+          const pb = getComputedStyle(el, '::before');
+          if (!/^(none|normal)$/.test(pb.content) && /^inline/.test(pb.display) && /^(static|relative)$/.test(pb.position) && pb.float === 'none') {
+            const L = lineSets[0], m = 2 * (L.l - (cl + cr) / 2) + (L.r - L.l);
+            if (m > 1) indentPx = m;
+          }
+        }
+      }
       x = align === 'right' ? bl - s : align === 'center' ? bl - s / 2 : bl;
       w = align === 'right' ? br - x : align === 'center' ? br - bl + s : br - bl + s;
     }
@@ -342,6 +365,7 @@ export function extractSlide({ idx, portable = [], substitutes = {} }) {
     for (const n of textNodes) consumedNodes.add(n);
     blocks.push({
       x, y, w, h, align, wrap: !single,
+      ...(indentPx || marginPx ? { indentPx, marginPx } : {}),
       lineSpacingPx: single ? null : pitch,
       opacity: ctx.opacity,
       runs: flat,

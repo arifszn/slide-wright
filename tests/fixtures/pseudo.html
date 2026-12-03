@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Fixture Deck</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reset.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css" />
+<style>
+  .reveal { font-family: Arial, sans-serif; color: #1B1B1B; }
+  .reveal .slides section { height: 1080px; overflow: hidden; background: #FFFFFF; }
+  .frame { position:absolute; inset:0; padding:72px 120px; box-sizing:border-box; text-align:left; }
+  ol { list-style:none; counter-reset:s; margin:0; padding:0; width:700px; display:flex; flex-direction:column; gap:32px; }
+  li { counter-increment:s; display:flex; gap:24px; align-items:baseline; font-size:36px; line-height:1.3; }
+  li::before { content:counter(s, decimal-leading-zero); font-family:'Courier New', monospace; font-size:22px; color:#666; flex:0 0 40px; }
+  ul.inl { list-style:none; margin:0; padding:0; width:800px; }
+  ul.inl li { display:block; }
+  ul.inl li::before { content:'\25B6'; display:inline-block; width:48px; flex:none; font-family:Arial, sans-serif; font-size:30px; color:#C00; }
+  ul.inl.mid li { text-align:center; }
+  p.ind { width:800px; font-size:36px; line-height:1.3; text-indent:96px; margin:0; }
+</style>
+</head>
+<body>
+<div class="reveal"><div class="slides">
+  <!-- 1: list items whose number is a ::before counter, wrapped onto two lines -->
+  <section><div class="frame">
+    <ol>
+      <li>The merchant creates a restricted API key in the Stripe Dashboard</li>
+      <li>The merchant pastes the key into the settings page of the app</li>
+    </ol>
+  </div></section>
+  <!-- 2: an inline ::before marker in front of the first line only, left-aligned -->
+  <section><div class="frame">
+    <ul class="inl"><li>Every merchant connects the account they already use for payments today</li></ul>
+  </div></section>
+  <!-- 3: the same marker on centred text, centred together with the first line -->
+  <section><div class="frame">
+    <ul class="inl mid"><li>Every merchant connects the account they already use for payments today</li></ul>
+  </div></section>
+  <!-- 4: a plain text-indent -->
+  <section><div class="frame">
+    <p class="ind">Every merchant connects the account they already use for payments today</p>
+  </div></section>
+</div></div>
+<script src="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.js"></script>
+<script>Reveal.initialize({ width:1920, height:1080, margin:0, center:false, controls:false, progress:false, hash:false, transition:'none' });</script>
+</body>
+</html>
