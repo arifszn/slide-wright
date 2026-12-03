@@ -1,21 +1,27 @@
 #!/usr/bin/env node
 // Check a slide-wright deck in headless Chrome and print one line per defect.
 //
-//   node check-deck.mjs deck.html [more.html ...] [--sheet sheet.png]
+//   node check-deck.mjs deck.html [more.html ...] [--sheet sheet.png] [--full dir]
 //
 // Per slide it reports: content outside the slide frame, clipped or scrolling text, overlapping
 // text blocks, text below the size floor, and web fonts that did not load. On the title slide it
-// also reports a missing signature: no shape, image or SVG large enough to read. With --sheet it also
-// writes one contact-sheet PNG of all slides (fragments shown, animations finished) for a single
-// visual look. Several decks go into one sheet, one deck per row block, in the order given.
+// also reports a missing signature: no shape, image or SVG large enough to read. From the rendered
+// pixels it reports empty space: a wide empty band between content blocks, or content crowded into
+// the top or bottom of the slide. With --sheet it also writes one contact-sheet PNG of all slides
+// (fragments shown, animations finished) for a single visual look. Several decks go into one sheet,
+// one deck per row block, in the order given. With --full it writes every slide as a full-size PNG
+// into the given folder, for details the sheet's small tiles hide.
 // Exit code 1 when any defect is found, 2 when the deck cannot be loaded.
 import { resolve, basename } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync } from 'node:fs';
 import { ensureDeps } from './lib/deps.mjs';
 
 const FLOOR_PX = 18; // smallest text the skill allows (labels)
 const SIGNATURE_MIN = 0.04; // smallest share of the title slide the largest visual may cover
+const GAP_MAX = 0.25; // widest empty band allowed between content blocks, as a share of the slide height
+const EDGE_MAX = 0.35; // widest empty margin allowed above or below the content when the other side is under half of it
+const CHROME_MAX = 0.04; // a band of ink thinner than this at the top or bottom edge is chrome (header, footer, logo row)
 
 async function launch(chromium) {
   let err;
@@ -122,15 +128,78 @@ function inspectSlide({ floor, signatureMin }) {
   return [...new Set(out)];
 }
 
+// Runs in a blank page. Decodes a slide screenshot and returns one character per pixel row: '1' when the
+// row holds ink (at least 3 pixels that differ clearly from the slide's dominant colour), else '0'.
+// Faint textures and grids stay under the threshold and count as surface, not content.
+async function inkRows(b64) {
+  const img = new Image();
+  img.src = 'data:image/png;base64,' + b64;
+  await img.decode();
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const d = g.getImageData(0, 0, w, h).data;
+  const hist = new Map();
+  for (let i = 0; i < d.length; i += 4 * 7) {
+    const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3);
+    hist.set(k, (hist.get(k) || 0) + 1);
+  }
+  let bk = 0, bn = 0;
+  for (const [k, n] of hist) if (n > bn) { bn = n; bk = k; }
+  const bg = [((bk >> 10) & 31) * 8 + 4, ((bk >> 5) & 31) * 8 + 4, (bk & 31) * 8 + 4];
+  let rows = '';
+  for (let y = 0; y < h; y++) {
+    let n = 0;
+    for (let x = 0, i = y * w * 4; x < w && n < 3; x++, i += 4) {
+      if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) n++;
+    }
+    rows += n >= 3 ? '1' : '0';
+  }
+  return rows;
+}
+
+// Empty-space defects from inkRows. The canvas should be filled: no wide empty band between content
+// blocks, and no content crowded into the top or bottom with the rest of the slide empty. A thin band of
+// ink at the very top or bottom (a header, a footer, a logo row) is chrome: it is left out when looking
+// for bands, so a section slide with a corner label and a centered heading passes. Margins compare
+// both sides, so centered content passes however small it is.
+export function emptySpace(rows) {
+  const h = rows.length;
+  const pct = (n) => Math.round((n / h) * 100);
+  let bands = [...rows.matchAll(/1+/g)].map((m) => ({ top: m.index, bottom: m.index + m[0].length }));
+  if (!bands.length) return [];
+  // Rows of one block (lines of a paragraph, rows of a table) are joined across small gaps.
+  bands = bands.reduce((acc, b) => {
+    const prev = acc[acc.length - 1];
+    if (prev && b.top - prev.bottom < h * 0.02) prev.bottom = b.bottom; else acc.push({ ...b });
+    return acc;
+  }, []);
+  const thin = (b) => b.bottom - b.top < h * CHROME_MAX;
+  const body = bands.slice(bands.length > 1 && thin(bands[0]) && bands[0].top < h * 0.15 ? 1 : 0);
+  if (body.length > 1 && thin(body[body.length - 1]) && body[body.length - 1].bottom > h * 0.85) body.pop();
+  const out = [];
+  let gap = 0, at = 0;
+  for (let i = 1; i < body.length; i++) if (body[i].top - body[i - 1].bottom > gap) { gap = body[i].top - body[i - 1].bottom; at = body[i - 1].bottom; }
+  if (gap > h * GAP_MAX) out.push(`empty band: ${pct(gap)}% of the slide height is empty between content blocks (y ${at} to ${at + gap}); let the main block fill the space or group the content`);
+  const top = bands[0].top, bottom = h - bands[bands.length - 1].bottom;
+  const ctop = body[0].top, cbottom = h - body[body.length - 1].bottom;
+  if (cbottom > h * EDGE_MAX && cbottom > 2 * Math.max(ctop, top)) out.push(`content sits high: the bottom ${pct(cbottom)}% of the slide is empty; let the exhibit fill the body or center the content`);
+  else if (ctop > h * EDGE_MAX && ctop > 2 * Math.max(cbottom, bottom)) out.push(`content sits low: the top ${pct(ctop)}% of the slide is empty apart from any header; let the content fill the space or center it`);
+  return out;
+}
+
 /**
  * @param {object} o
  * @param {string|string[]} o.input  path to the deck .html, or several
  * @param {string} [o.sheet] write a contact-sheet PNG here
+ * @param {string} [o.full] write every slide as a full-size PNG into this folder
  * @param {(page) => Promise<void>} [o.route] request-routing hook (tests serve the CDN offline)
  * @returns {Promise<{slides: number, defects: string[]}>} defects read "slide N: ...",
  *   prefixed with the file name when several decks are checked
  */
-export async function checkDeck({ input, sheet, route }) {
+export async function checkDeck({ input, sheet, full, route }) {
   const req = ensureDeps();
   const { chromium } = req('playwright-core');
   const browser = await launch(chromium);
@@ -140,6 +209,8 @@ export async function checkDeck({ input, sheet, route }) {
   let total = 0;
   try {
     const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const blank = await ctx.newPage(); // decodes screenshots for the empty-space check
+    if (full) mkdirSync(resolve(full), { recursive: true });
     for (const file of inputs) {
     const tag = inputs.length > 1 ? `${basename(file)}: ` : '';
     const page = await ctx.newPage();
@@ -175,6 +246,9 @@ export async function checkDeck({ input, sheet, route }) {
         await frame();
       });
       for (const d of await page.evaluate(inspectSlide, { floor: FLOOR_PX, signatureMin: i === 0 ? SIGNATURE_MIN : 0 })) defects.push(`${tag}slide ${i + 1}: ${d}`);
+      const png = await page.screenshot({ type: 'png' });
+      for (const d of emptySpace(await blank.evaluate(inkRows, png.toString('base64')))) defects.push(`${tag}slide ${i + 1}: ${d}`);
+      if (full) writeFileSync(resolve(full, `${basename(file).replace(/\.html?$/i, '')}-${String(i + 1).padStart(2, '0')}.png`), png);
       if (sheet) shots.push((await page.screenshot({ type: 'jpeg', quality: 70 })).toString('base64'));
     }
     decks.push({ shots, w: cfg.w, h: cfg.h });
@@ -202,12 +276,15 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   const args = process.argv.slice(2);
   const sheetIdx = args.indexOf('--sheet');
   const sheet = sheetIdx >= 0 ? args[sheetIdx + 1] : null;
-  const input = args.filter((a, i) => !a.startsWith('--') && !(sheetIdx >= 0 && i === sheetIdx + 1));
-  if (!input.length) { console.error('usage: node check-deck.mjs deck.html [more.html ...] [--sheet sheet.png]'); process.exit(2); }
+  const fullIdx = args.indexOf('--full');
+  const full = fullIdx >= 0 ? args[fullIdx + 1] : null;
+  const input = args.filter((a, i) => !a.startsWith('--') && !(sheetIdx >= 0 && i === sheetIdx + 1) && !(fullIdx >= 0 && i === fullIdx + 1));
+  if (!input.length) { console.error('usage: node check-deck.mjs deck.html [more.html ...] [--sheet sheet.png] [--full dir]'); process.exit(2); }
   try {
-    const { slides, defects } = await checkDeck({ input, sheet });
+    const { slides, defects } = await checkDeck({ input, sheet, full });
     for (const d of defects) console.log(d);
     if (sheet) console.log(`contact sheet: ${resolve(sheet)}`);
+    if (full) console.log(`full-size slides: ${resolve(full)}`);
     console.log(defects.length ? `${defects.length} defect(s) in ${slides} slides` : `OK: ${slides} slides, no defects`);
     process.exit(defects.length ? 1 : 0);
   } catch (e) {
