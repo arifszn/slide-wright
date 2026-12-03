@@ -109,18 +109,22 @@ test('empty space: a header row above content pushed to the bottom is reported',
   // 64px margin, 32px logo row, 380px empty, content to 60px above the bottom edge
   const d = emptySpace(slide(64, 32, 380, 544));
   assert.equal(d.length, 1, d.join('\n'));
-  assert.match(d[0], /^content sits low: the top \d+% of the slide is empty/);
+  assert.match(d[0], /^content sits low: the top \d+% of the space under the header is empty/);
 });
 
 test('empty space: a wide band between title and exhibit, or an exhibit in the top half, is reported', () => {
-  assert.match(emptySpace(slide(72, 70, 380, 300))[0], /^empty band: 35% of the slide height/);
-  assert.match(emptySpace(slide(72, 70, 40, 200))[0], /^content sits high: the bottom 65%/);
+  // the title band is a heading, so it is content even though it is thin
+  assert.match(emptySpace(slide(72, 70, 380, 300), [[72, 142]])[0], /^empty band: 35% of the slide is empty/);
+  assert.match(emptySpace(slide(72, 70, 40, 200), [[72, 142]])[0], /^content sits high: the bottom 65% of the slide/);
+  assert.equal(emptySpace(slide(72, 70, 40, 200), [[72, 142]]).length, 1); // one message per slide
 });
 
 test('empty space: centered content, a corner label with a centered heading, and filled slides pass', () => {
   assert.deepEqual(emptySpace(slide(440, 200)), []); // section break
   assert.deepEqual(emptySpace(slide(64, 24, 340, 200)), []); // corner label + centered heading
-  assert.deepEqual(emptySpace(slide(72, 70, 40, 780, 30, 24)), []); // title, exhibit, footer
+  assert.deepEqual(emptySpace(slide(72, 70, 40, 780, 30, 24), [[72, 142]]), []); // title, exhibit, footer
+  assert.deepEqual(emptySpace(slide(48, 72, 330, 300), []), []); // 72px logo row, centered hero
+  assert.deepEqual(emptySpace(slide(64, 40, 200, 500, 216, 30)), []); // header, body centered between header and footer
   assert.deepEqual(emptySpace('0'.repeat(1080)), []); // blank slide: nothing to judge
 });
 
@@ -128,7 +132,7 @@ test('empty space: reported on real slides from their pixels, with full-size PNG
   const full = join(tmp, 'full');
   const r = await checkDeck({ input: join(here, 'fixtures/basic.html'), full, route: offlineRoute() });
   const empty = r.defects.filter((d) => EMPTY.test(d));
-  assert.ok(empty.some((d) => /^slide 4: empty band/.test(d)), empty.join('\n')); // small table floating under the title
+  assert.ok(empty.some((d) => /^slide 4: /.test(d)), empty.join('\n')); // small table floating under the title
   assert.ok(empty.some((d) => /^slide 8: content sits high/.test(d)), empty.join('\n')); // three bullets at the top
   assert.ok(!empty.some((d) => /^slide [123]:/.test(d)), empty.join('\n')); // title, full flow, centered section
   for (let i = 1; i <= r.slides; i++) assert.ok(existsSync(join(full, `basic-${String(i).padStart(2, '0')}.png`)));

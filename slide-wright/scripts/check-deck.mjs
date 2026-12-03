@@ -19,9 +19,9 @@ import { ensureDeps } from './lib/deps.mjs';
 
 const FLOOR_PX = 18; // smallest text the skill allows (labels)
 const SIGNATURE_MIN = 0.04; // smallest share of the title slide the largest visual may cover
-const GAP_MAX = 0.25; // widest empty band allowed between content blocks, as a share of the slide height
+const GAP_MAX = 0.3; // widest empty band allowed between content blocks, as a share of the space they have
 const EDGE_MAX = 0.35; // widest empty margin allowed above or below the content when the other side is under half of it
-const CHROME_MAX = 0.04; // a band of ink thinner than this at the top or bottom edge is chrome (header, footer, logo row)
+const CHROME_MAX = 0.08; // a band thinner than this at the top or bottom edge, holding no heading, is chrome (header, footer, logo row)
 
 async function launch(chromium) {
   let err;
@@ -129,8 +129,8 @@ function inspectSlide({ floor, signatureMin }) {
 }
 
 // Runs in a blank page. Decodes a slide screenshot and returns one character per pixel row: '1' when the
-// row holds ink (at least 3 pixels that differ clearly from the slide's dominant colour), else '0'.
-// Faint textures and grids stay under the threshold and count as surface, not content.
+// row holds ink (at least 3 pixels that differ from the slide's dominant colour), else '0'. Pale card
+// fills count as ink. A full-height pane, rail or texture puts ink on every row, which turns the check off.
 async function inkRows(b64) {
   const img = new Image();
   img.src = 'data:image/png;base64,' + b64;
@@ -153,7 +153,7 @@ async function inkRows(b64) {
   for (let y = 0; y < h; y++) {
     let n = 0;
     for (let x = 0, i = y * w * 4; x < w && n < 3; x++, i += 4) {
-      if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 60) n++;
+      if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) > 30) n++;
     }
     rows += n >= 3 ? '1' : '0';
   }
@@ -161,13 +161,14 @@ async function inkRows(b64) {
 }
 
 // Empty-space defects from inkRows. The canvas should be filled: no wide empty band between content
-// blocks, and no content crowded into the top or bottom with the rest of the slide empty. A thin band of
-// ink at the very top or bottom (a header, a footer, a logo row) is chrome: it is left out when looking
-// for bands, so a section slide with a corner label and a centered heading passes. Margins compare
-// both sides, so centered content passes however small it is.
-export function emptySpace(rows) {
+// blocks, and no content crowded into the top or bottom of the space it has. A thin band of ink at the
+// top or bottom edge that holds no heading (a logo row, a section label, a footer with the source and
+// page number) is chrome: it is left out when looking for bands, and the margins are measured to it,
+// so a section slide with a corner label and a centered heading passes, and so does a centered body
+// between a header and a footer. `headings` are the [top, bottom] pixel rows of h1-h3 on the slide.
+// One message per slide: the larger of the empty areas found.
+export function emptySpace(rows, headings = []) {
   const h = rows.length;
-  const pct = (n) => Math.round((n / h) * 100);
   let bands = [...rows.matchAll(/1+/g)].map((m) => ({ top: m.index, bottom: m.index + m[0].length }));
   if (!bands.length) return [];
   // Rows of one block (lines of a paragraph, rows of a table) are joined across small gaps.
@@ -176,18 +177,22 @@ export function emptySpace(rows) {
     if (prev && b.top - prev.bottom < h * 0.02) prev.bottom = b.bottom; else acc.push({ ...b });
     return acc;
   }, []);
-  const thin = (b) => b.bottom - b.top < h * CHROME_MAX;
-  const body = bands.slice(bands.length > 1 && thin(bands[0]) && bands[0].top < h * 0.15 ? 1 : 0);
-  if (body.length > 1 && thin(body[body.length - 1]) && body[body.length - 1].bottom > h * 0.85) body.pop();
-  const out = [];
+  const chrome = (b) => b.bottom - b.top < h * CHROME_MAX && !headings.some(([t, bt]) => t < b.bottom && bt > b.top);
+  let regionTop = 0, regionBottom = h;
+  const body = [...bands];
+  if (body.length > 1 && body[0].top < h * 0.15 && chrome(body[0])) regionTop = body.shift().bottom;
+  if (body.length > 1 && body[body.length - 1].bottom > h * 0.85 && chrome(body[body.length - 1])) regionBottom = body.pop().top;
+  const region = regionBottom - regionTop;
+  const pct = (n) => Math.round((n / region) * 100);
+  const where = regionTop && regionBottom < h ? ' of the space between the header and footer' : regionTop ? ' of the space under the header' : regionBottom < h ? ' of the space above the footer' : ' of the slide';
   let gap = 0, at = 0;
   for (let i = 1; i < body.length; i++) if (body[i].top - body[i - 1].bottom > gap) { gap = body[i].top - body[i - 1].bottom; at = body[i - 1].bottom; }
-  if (gap > h * GAP_MAX) out.push(`empty band: ${pct(gap)}% of the slide height is empty between content blocks (y ${at} to ${at + gap}); let the main block fill the space or group the content`);
-  const top = bands[0].top, bottom = h - bands[bands.length - 1].bottom;
-  const ctop = body[0].top, cbottom = h - body[body.length - 1].bottom;
-  if (cbottom > h * EDGE_MAX && cbottom > 2 * Math.max(ctop, top)) out.push(`content sits high: the bottom ${pct(cbottom)}% of the slide is empty; let the exhibit fill the body or center the content`);
-  else if (ctop > h * EDGE_MAX && ctop > 2 * Math.max(cbottom, bottom)) out.push(`content sits low: the top ${pct(ctop)}% of the slide is empty apart from any header; let the content fill the space or center it`);
-  return out;
+  const top = body[0].top - regionTop, bottom = regionBottom - body[body.length - 1].bottom;
+  const found = [];
+  if (gap > region * GAP_MAX) found.push([gap, `empty band: ${pct(gap)}%${where} is empty between content blocks (y ${at} to ${at + gap}); let the main block fill the space or group the content`]);
+  if (bottom > region * EDGE_MAX && bottom > 2 * top) found.push([bottom, `content sits high: the bottom ${pct(bottom)}%${where} is empty; let the exhibit fill the body or center the content`]);
+  else if (top > region * EDGE_MAX && top > 2 * bottom) found.push([top, `content sits low: the top ${pct(top)}%${where} is empty; let the content fill the space or center it`]);
+  return found.length ? [found.sort((a, b) => b[0] - a[0])[0][1]] : [];
 }
 
 /**
@@ -247,7 +252,8 @@ export async function checkDeck({ input, sheet, full, route }) {
       });
       for (const d of await page.evaluate(inspectSlide, { floor: FLOOR_PX, signatureMin: i === 0 ? SIGNATURE_MIN : 0 })) defects.push(`${tag}slide ${i + 1}: ${d}`);
       const png = await page.screenshot({ type: 'png' });
-      for (const d of emptySpace(await blank.evaluate(inkRows, png.toString('base64')))) defects.push(`${tag}slide ${i + 1}: ${d}`);
+      const headings = await page.evaluate(() => [...Reveal.getCurrentSlide().querySelectorAll('h1, h2, h3')].map((el) => el.getBoundingClientRect()).filter((r) => r.height).map((r) => [r.top, r.bottom]));
+      for (const d of emptySpace(await blank.evaluate(inkRows, png.toString('base64')), headings)) defects.push(`${tag}slide ${i + 1}: ${d}`);
       if (full) writeFileSync(resolve(full, `${basename(file).replace(/\.html?$/i, '')}-${String(i + 1).padStart(2, '0')}.png`), png);
       if (sheet) shots.push((await page.screenshot({ type: 'jpeg', quality: 70 })).toString('base64'));
     }
