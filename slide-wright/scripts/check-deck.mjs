@@ -13,9 +13,10 @@
 // into the given folder, for details the sheet's small tiles hide.
 // Exit code 1 when any defect is found, 2 when the deck cannot be loaded.
 import { resolve, basename } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { ensureDeps } from './lib/deps.mjs';
+import { isMain } from './lib/main.mjs';
 
 const FLOOR_PX = 18; // smallest text the skill allows (labels)
 const SIGNATURE_MIN = 0.04; // smallest share of the title slide the largest visual may cover
@@ -278,7 +279,7 @@ export async function checkDeck({ input, sheet, full, route }) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isMain(process.argv[1], import.meta.url)) {
   const args = process.argv.slice(2);
   const sheetIdx = args.indexOf('--sheet');
   const sheet = sheetIdx >= 0 ? args[sheetIdx + 1] : null;

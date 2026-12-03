@@ -3,8 +3,8 @@
 Run the exporter script. It opens the deck in a headless browser and writes a `.pptx` with, per slide:
 
 - a full-slide background picture: the slide as rendered, with the text that became text boxes hidden
-- native, editable text boxes on top (font, size, colour, bold/italic/underline, alignment, letter-spacing, line spacing, links, inline code chips as highlighted text)
-- local video files (`.mp4`, `.m4v`, `.mov`), embedded where they sit and playable on click
+- native, editable text boxes on top (font, size, colour, bold/italic/underline, alignment, letter-spacing, line spacing, first-line and hanging indents, links, inline code chips as highlighted text)
+- local video files (`.mp4`, `.m4v`, `.mov`), as a file or a `data:` URL, embedded where they sit and playable on click, with a play button on the cover frame
 - the speaker notes
 
 Shapes, cards, charts, SVG and images stay part of the background picture, so they look identical but are not editable. Say so when handing the file over.
@@ -27,7 +27,7 @@ The script prints the `.pptx` path on stdout. Stderr has one line per slide (tex
 - Slide count and output path.
 - **Fonts:** the deck's web fonts are not embedded in a `.pptx`. On a machine without them PowerPoint substitutes a similar font, so line breaks can move and tightly letter-spaced headings look cramped. Offer to install the fonts (named in the script output), or point to the PDF export when exact typography matters.
 - Inline chips with a flat background (code pills, highlights) become highlighted text and lose their rounded corners.
-- **Videos:** embedded ones play on click and make the file larger. One left as a still (remote source or another format; the log says which) shows a single frame.
+- **Videos:** embedded ones play on click and make the file larger. One left as a still (remote source or another format; the log says which) shows a single frame, without a play button.
 - Animations and click-by-click builds are flattened: each slide is exported in its final state.
 - Text the exporter cannot place faithfully stays in the picture. Report it from the log, by its reason, not by guessing: `svg` (diagram text), `inline-box` (a chip with a border, gradient or its own box inside a sentence), `gradient-text`, `text-shadow`, `transform` (rotated or scaled), `vertical-text`, `clipped`, `covered`, `hidden-inline`, `filter`, `blend`.
 - Slides marked `data-visibility="hidden"` are skipped, as in the PDF.
