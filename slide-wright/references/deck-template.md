@@ -16,7 +16,7 @@ The skeleton for every deck; the preview and the final deck are the same file. E
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reset.css" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5.1.0/dist/reveal.css" />
 
-  <!-- Fonts: a real web-font pair from Fontshare or Google Fonts, never the system stack -->
+  <!-- Fonts: a real web-font pair from Fontshare or Google Fonts, never the system stack, unless a brand the user follows fixes the type (design.md) -->
   <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=<!-- DISPLAY+BODY -->&display=swap" />
 
   <!-- Code slides add a highlight theme <link> here: see code-slides.md -->
@@ -88,7 +88,10 @@ The skeleton for every deck; the preview and the final deck are the same file. E
     .action-title { font-size: var(--fs-title); line-height: 1.08; max-width: 1500px; margin: 0; }
 
     /* LAYOUTS: title, section, content (full-width exhibit), split, comparison, closing */
-    .title-slide { justify-content: space-between; }  /* plus the theme's signature, drawn large */
+    /* Title: chrome rows (logo, date) keep their size; .hero takes the rest and centers its content */
+    .title-slide { justify-content: flex-start; }
+    .title-slide .hero { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; gap: 32px; }
+    /* plus the theme's signature, drawn large inside or beside .hero */
     /* ... */
 
     /* EXHIBITS: see exhibits.md */
@@ -104,8 +107,10 @@ The skeleton for every deck; the preview and the final deck are the same file. E
       <!-- TITLE SLIDE -->
       <section>
         <div class="frame title-slide">
-          <h1><!-- Real deck title --></h1>
-          <p class="subtitle"><!-- subtitle / presenter / date --></p>
+          <div class="hero">
+            <h1><!-- Real deck title --></h1>
+            <p class="subtitle"><!-- subtitle / presenter / date --></p>
+          </div>
         </div>
         <aside class="notes"><!-- speaker notes for this slide --></aside>
       </section>
