@@ -28,7 +28,11 @@ The result is one HTML file. Present it in a browser, export it to PowerPoint or
   <a href="https://chaideck.up.railway.app"><img src="https://img.shields.io/badge/Create_slides_on_the_web-chaideck-7c3aed?style=for-the-badge" alt="Create slides on the web"/></a>
 </p>
 
-<video src="https://github.com/user-attachments/assets/448f5eb9-9235-407b-989f-9c11f6ba0d48" controls muted playsinline width="100%"></video>
+<video src="https://github.com/user-attachments/assets/448f5eb9-9235-407b-989f-9c11f6ba0d48" controls muted playsinline width="100%">
+
+https://github.com/user-attachments/assets/448f5eb9-9235-407b-989f-9c11f6ba0d48
+
+</video>
 
 ## Quick start
 
